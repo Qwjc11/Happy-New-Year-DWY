@@ -1,0 +1,1871 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#04060f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="跨年夜">
+<meta name="format-detection" content="telephone=no">
+<meta name="robots" content="noindex,nofollow">
+<title>我们的跨年夜</title>
+<style>
+/* ==========================================================================
+   这个页面是「两个人站在一起，举着手机倒数」用的。
+   所以：只有一屏、不用滚动、不用动手 —— 零点那一秒它自己会炸。
+   ========================================================================== */
+:root{
+  --night:#04060f;
+  --snow:#eef4ff;
+  --ink:#c8d3ea;
+  --dim:#78859f;
+  --gold:#ffd27f;
+  --gold-2:#ffb347;
+  --rose:#ff6b9d;
+  --serif:"Songti SC","Source Han Serif SC","Noto Serif CJK SC","Noto Serif SC","STSong","SimSun",Georgia,serif;
+  --sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+  --roof:10%;               /* 天台那条带的高度，JS 会用同一个数去摆人 */
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0}
+body{
+  font-family:var(--sans);color:var(--ink);background:var(--night);
+  overflow-x:hidden;-webkit-font-smoothing:antialiased;font-size:16px;
+}
+
+/* ==========================================================================
+   舞台：一整屏
+   ========================================================================== */
+.stage{
+  position:relative;width:100%;height:100vh;height:100dvh;
+  overflow:hidden;isolation:isolate;
+}
+.sky{
+  position:absolute;inset:0;
+  background:
+    radial-gradient(ellipse 130% 46% at 50% 104%, rgba(90,70,140,.55) 0%, transparent 62%),
+    radial-gradient(ellipse 80% 34% at 22% 6%, rgba(50,60,130,.5) 0%, transparent 66%),
+    radial-gradient(ellipse 60% 30% at 82% 16%, rgba(70,40,110,.45) 0%, transparent 66%),
+    linear-gradient(#03050d 0%,#070b1e 38%,#0d1330 68%,#161c40 100%);
+}
+#bg,#candles,#fw{position:absolute;inset:0;width:100%;height:100%;display:block}
+/* 这三块 canvas 都只是画面。绝对不能让它们拦指针事件 ——
+   否则整片天都点不着（圣诞雪球那页就栽在这上面）。 */
+#bg,#candles,#fw{pointer-events:none}
+#bg{z-index:0}
+#candles{z-index:1}
+#fw{z-index:2}
+
+/* 爆炸那一下的全屏闪光 */
+.flash{
+  position:absolute;inset:0;pointer-events:none;opacity:0;z-index:2;
+  background:radial-gradient(ellipse 62% 44% at 50% 40%, rgba(255,240,208,.92), rgba(255,190,120,0) 72%);
+  mix-blend-mode:screen;
+}
+/* 暗角：四周压暗，中间留亮。烟花一铺开就有电影感，成本几乎为零。 */
+.vignette{
+  position:absolute;inset:0;pointer-events:none;z-index:2;
+  background:radial-gradient(ellipse 74% 66% at 50% 44%,
+    rgba(0,0,0,0) 38%, rgba(2,4,12,.34) 76%, rgba(1,2,8,.62) 100%);
+}
+.flash.on{animation:flashout .5s ease-out}
+@keyframes flashout{from{opacity:1}to{opacity:0}}
+
+/* 两个人 */
+.figures{
+  position:absolute;left:50%;transform:translateX(-50%);
+  width:min(56vw,250px);pointer-events:none;z-index:3;
+  --rim:.28;                     /* 烟火照在他们身上的亮度，JS 一直在改这个。
+                                    不能从 0 开始 —— 平时黑成一团正是「丑」的来源 */
+}
+.figures svg{display:block;width:100%;height:auto;overflow:visible}
+/* 靠过去只转「头」那一组，轴放在脖子上（176,56）。
+   转整个人会变成歪倒、脚跟着荡出去；只转头才是靠肩膀。
+   还要往下挪一点 —— 只转的话她的头还在他的头的高度，
+   得落到肩膀的高度才叫「搁在肩上」。 */
+/* 平时就微微偏头朝他一点点 —— 两个人「各站各的」看着生分，
+   脑袋有个角度立刻就像一对了。 */
+#herHead{transform-box:view-box;transform-origin:170px 58px;transform:rotate(-5deg);
+  transition:transform 1.3s cubic-bezier(.22,.9,.25,1)}
+#herFig.lean #herHead{transform:translate(-4px,6px) rotate(-20deg)}
+.rim{opacity:var(--rim,0);transition:opacity .3s}
+
+/* ==========================================================================
+   HUD（倒计时那层）。整层不拦点击，只有按钮能点 ——
+   这样整片天都能随便点。
+   ========================================================================== */
+.hud{
+  position:absolute;inset:0;z-index:4;pointer-events:none;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  /* 左右也要留安全区 —— 横屏时手机的刘海在侧边 */
+  padding:calc(24px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right))
+          calc(24px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left));
+  gap:14px;text-align:center;
+}
+.hud button{pointer-events:auto}
+
+.kicker{
+  font-size:10.5px;letter-spacing:.46em;text-indent:.46em;color:var(--dim);
+  margin:0;text-transform:uppercase;
+}
+.cd-label{
+  font-family:var(--serif);font-size:14px;color:var(--dim);
+  letter-spacing:.14em;margin:0;transition:opacity .6s;
+}
+.cd-label b{color:var(--gold);font-weight:600;font-variant-numeric:tabular-nums}
+.cd-label.gone{opacity:0}
+
+/* 倒计时 */
+.cd{display:flex;align-items:flex-start;justify-content:center;gap:6px;transition:opacity .6s}
+.cd .unit{display:flex;flex-direction:column;align-items:center;min-width:64px}
+.cd .unit b{
+  font-family:var(--serif);font-weight:600;
+  font-size:clamp(42px,13.5vw,68px);line-height:1.06;color:var(--snow);
+  font-variant-numeric:tabular-nums;letter-spacing:.02em;
+  text-shadow:0 0 42px rgba(150,190,255,.35);
+}
+.cd .unit span{font-size:10.5px;letter-spacing:.34em;text-indent:.34em;color:var(--dim);margin-top:2px}
+.cd .colon{
+  font-family:var(--serif);font-size:clamp(30px,9vw,48px);line-height:1.1;
+  color:rgba(200,215,245,.35);padding-top:2px;
+}
+.cd .days{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  font-family:var(--serif);font-size:16px;color:var(--dim);
+  letter-spacing:.08em;margin-right:8px;align-self:center;line-height:1.5;
+}
+.cd .days b{display:block;font-size:clamp(34px,10vw,50px);color:var(--gold);font-weight:600}
+.cd.hide-hm .u-h,.cd.hide-hm .u-m,.cd.hide-hm .c1,.cd.hide-hm .c2{display:none}
+.cd.hide-hm .unit b{font-size:clamp(96px,34vw,190px);color:var(--gold);
+  text-shadow:0 0 70px rgba(255,190,110,.6)}
+.cd.hide-hm .u-s span{font-size:12px;letter-spacing:.5em}
+/* 最后一秒抖一下 */
+.cd.pulse .unit b{animation:beat .9s ease-out}
+@keyframes beat{0%{transform:scale(1.34);filter:brightness(1.7)}100%{transform:none;filter:none}}
+.cd.gone{opacity:0;pointer-events:none}
+
+/* 零点之后：把倒计时那一套整个从版面上拿掉，
+   不拿掉的话它们虽然看不见、还在占位置，大字就会被挤到楼下压住天际线。 */
+.hud.showtime{justify-content:flex-start;padding-top:33vh;gap:16px}
+.hud.showtime .kicker,
+.hud.showtime .cd-label,
+.hud.showtime .cd,
+.hud.showtime .meet-line,
+.hud.showtime .fuse,
+.hud.showtime .hint{display:none}
+
+/* 离见到你还有几天。零点那一刻它会滚到 0。 */
+.meet-line{
+  font-family:var(--serif);font-size:13.5px;color:var(--dim);
+  letter-spacing:.1em;margin:2px 0 0;transition:opacity .6s,color .6s;
+}
+.meet-line b{color:var(--gold);font-weight:600;font-variant-numeric:tabular-nums;font-size:17px;padding:0 2px}
+.meet-line.zero{
+  color:var(--gold);font-size:16px;
+  text-shadow:0 0 30px rgba(255,190,110,.6);
+  animation:beat 1.1s ease-out;
+}
+
+/* 两个人一起按的那条引线 */
+.fuse{
+  position:relative;width:min(74vw,320px);
+  opacity:0;visibility:hidden;transition:opacity .3s;pointer-events:none;
+}
+.fuse.on{opacity:1;visibility:visible}
+.fuse svg{display:block;width:100%;height:auto;overflow:visible}
+.fuse-label{
+  display:block;text-align:center;font-size:12px;color:var(--gold);
+  letter-spacing:.14em;margin-top:0;transition:color .2s;
+}
+.fuse.full .fuse-label{color:#fff;text-shadow:0 0 22px rgba(255,205,130,.95)}
+
+.hint{
+  font-size:12.5px;color:var(--dim);margin:6px 0 0;line-height:1.8;
+  transition:opacity .9s;
+}
+.hint.gone{opacity:0}
+
+/* 零点之后的大字 */
+.big{
+  font-family:var(--serif);font-weight:600;
+  font-size:clamp(40px,13vw,74px);line-height:1.4;letter-spacing:.16em;text-indent:.16em;
+  color:var(--gold);margin:0;opacity:0;transform:translateY(16px) scale(.94);
+  text-shadow:0 0 60px rgba(255,190,110,.6);
+  transition:opacity 1.6s,transform 1.6s;
+}
+.big.on{opacity:1;transform:none}
+.finline{
+  font-family:var(--serif);font-size:clamp(15px,4.2vw,19px);line-height:2;
+  color:#f0e2c8;margin:0;max-width:340px;
+  opacity:0;transition:opacity 1.8s .9s;
+  text-shadow:0 0 30px rgba(255,190,120,.4);
+}
+.finline.on{opacity:1}
+.acts{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:4px;
+  opacity:0;transition:opacity 1s 1.8s}
+.acts.on{opacity:1}
+
+.btn{
+  border:1px solid rgba(255,210,127,.42);border-radius:999px;
+  padding:12px 28px;font-size:14px;font-weight:600;letter-spacing:.1em;
+  font-family:inherit;cursor:pointer;color:#2a1c06;
+  background:linear-gradient(#ffe3ad,#e0b466);
+  box-shadow:0 10px 26px rgba(255,180,90,.24), inset 0 1px 0 rgba(255,255,255,.65);
+  transition:transform .16s, filter .22s;
+}
+.btn:hover{filter:brightness(1.08)}
+.btn:active{transform:scale(.96)}
+.btn.ghost{background:rgba(200,225,255,.07);color:var(--ink);
+  border-color:rgba(200,225,255,.24);box-shadow:none}
+.btn.ghost:hover{background:rgba(200,225,255,.13);color:#fff}
+
+/* 声音按钮 */
+.sound{
+  position:absolute;z-index:5;right:14px;top:calc(14px + env(safe-area-inset-top));
+  width:42px;height:42px;border-radius:50%;border:1px solid rgba(200,225,255,.2);
+  background:rgba(10,16,36,.55);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+  color:var(--dim);font-size:16px;cursor:pointer;display:grid;place-items:center;
+  transition:.25s;pointer-events:auto;
+}
+.sound.on{color:var(--gold);border-color:rgba(255,210,127,.5);box-shadow:0 0 22px rgba(255,210,127,.3)}
+.sound:active{transform:scale(.92)}
+
+/* 往下看的提示，零点之后才出现 */
+/* 屏幕常亮生效时冒一下的小徽标 */
+.wake-badge{
+  position:absolute;left:50%;bottom:calc(38px + env(safe-area-inset-bottom));
+  transform:translateX(-50%);z-index:4;
+  font-size:11px;color:var(--dim);letter-spacing:.14em;
+  background:rgba(10,16,36,.5);border:1px solid rgba(200,225,255,.14);
+  border-radius:999px;padding:4px 12px;
+  opacity:0;transition:opacity .8s;pointer-events:none;
+}
+.wake-badge.on{opacity:.9}
+
+.scroll-hint{
+  position:absolute;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));
+  transform:translateX(-50%);z-index:4;
+  font-size:11.5px;color:var(--dim);letter-spacing:.2em;
+  opacity:0;transition:opacity 1.2s;pointer-events:none;
+}
+.scroll-hint.on{opacity:.85;animation:bob 2.4s ease-in-out infinite}
+@keyframes bob{0%,100%{transform:translate(-50%,0)}50%{transform:translate(-50%,5px)}}
+
+/* ==========================================================================
+   折叠下面那封信
+   ========================================================================== */
+section.letter-sec{
+  position:relative;z-index:1;
+  min-height:100vh;min-height:100dvh;
+  padding:calc(70px + env(safe-area-inset-top)) 22px calc(60px + env(safe-area-inset-bottom));
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+}
+.wrap{width:100%;max-width:520px;display:flex;flex-direction:column;align-items:center;gap:16px}
+.letter{
+  position:relative;width:100%;border-radius:20px;overflow:hidden;
+  background:linear-gradient(rgba(18,26,56,.8),rgba(11,16,36,.88));
+  border:1px solid rgba(200,225,255,.13);
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
+  box-shadow:0 26px 60px rgba(0,0,0,.55);
+  padding:30px 24px 26px;
+}
+.letter::before{
+  content:'';position:absolute;left:-10%;right:-10%;top:-46%;height:78%;
+  background:radial-gradient(ellipse 50% 60% at 50% 100%, rgba(255,190,110,.18), transparent 70%);
+  pointer-events:none;
+}
+.letter .rule{position:relative;height:1px;margin:0 auto 20px;width:62px;
+  background:linear-gradient(90deg,transparent,rgba(255,210,127,.8),transparent)}
+.letter p{
+  position:relative;margin:0 0 15px;font-family:var(--serif);
+  font-size:15.5px;line-height:2.06;letter-spacing:.03em;color:#dfe7f8;
+}
+.letter p:last-child{margin-bottom:0}
+.letter .hello{color:var(--gold);font-size:16px;letter-spacing:.1em;margin-bottom:20px}
+.letter .sign{text-align:right;color:var(--gold);font-size:14.5px;letter-spacing:.06em;margin-top:22px}
+.foot-note{font-size:11.5px;color:#4a5670;text-align:center;line-height:2;letter-spacing:.06em;margin:0}
+
+/* ==========================================================================
+   横屏
+   手机躺下来看烟花其实更爽（天更宽），但纵向只剩 390px 左右。
+   照竖屏那套尺寸摆，HUD 会比屏幕还高，居中之后从顶上溢出去 ——
+   倒计时就被切掉半个。所以这里把整套尺寸压扁，并且改成从上往下排。
+   ========================================================================== */
+@media (orientation:landscape) and (max-height:620px){
+  .hud{
+    justify-content:flex-start;gap:5px;
+    padding:calc(10px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right))
+            calc(10px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left));
+  }
+  .kicker{display:none}                       /* 横屏没地方放这个 */
+  .cd-label{font-size:12px;letter-spacing:.1em}
+  .cd{gap:4px}
+  .cd .unit{min-width:46px}
+  .cd .unit b{font-size:clamp(24px,8.6vh,44px)}
+  .cd .unit span{font-size:9px;letter-spacing:.2em;text-indent:.2em}
+  .cd .colon{font-size:clamp(18px,6vh,30px)}
+  .cd .days{font-size:11px;margin-right:6px}
+  .cd .days b{font-size:clamp(20px,7vh,32px)}
+  .cd.hide-hm .unit b{font-size:clamp(46px,20vh,96px)}   /* 最后十秒别撑爆 */
+  .meet-line{font-size:12px;margin:0}
+  .meet-line b{font-size:14px}
+  .fuse{width:min(38vw,220px)}
+  .fuse-label{font-size:11px;letter-spacing:.1em}
+  .hint{font-size:11px;margin:2px 0 0}
+  /* 横屏按高度定大小；并且挪到左边三分之一 ——
+     居中的话「新年快乐」正好压在两个人身上，挪开之后构图也像电影一点。
+     （天际线的缺口在 JS 里跟着挪，见 Sky.draw） */
+  .figures{width:min(36vh,190px);left:27%}
+  .big{font-size:clamp(26px,9.5vh,46px);letter-spacing:.1em;text-indent:.1em}
+  .finline{font-size:14px;line-height:1.7}
+  .btn{padding:9px 20px;font-size:13px}
+  /* 零点之后：大字和按钮贴到底部，把上面的天整个让给天上的字 */
+  .hud.showtime{justify-content:flex-end;padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+  /* 横屏时按钮里已经有「往下看 ↓」了，右下角再挂一句会跟按钮叠在一起 */
+  .scroll-hint{display:none}
+  .wake-badge{bottom:calc(20px + env(safe-area-inset-bottom))}
+}
+
+@media (prefers-reduced-motion:reduce){
+  *{animation-duration:.001s!important;animation-iteration-count:1!important;transition-duration:.2s!important}
+}
+</style>
+</head>
+<body>
+
+<!-- ======================= 一、跨年那一屏 ======================= -->
+<div class="stage" id="stage">
+  <div class="sky"></div>
+  <canvas id="bg" aria-hidden="true"></canvas>
+  <canvas id="candles" aria-hidden="true"></canvas>
+  <canvas id="fw" aria-hidden="true"></canvas>
+  <div class="vignette"></div>
+  <div class="flash" id="flash"></div>
+
+  <!-- 两个人（背面，站在天台边上） -->
+  <div class="figures" id="figures" aria-hidden="true">
+    <svg viewBox="0 0 300 200">
+      <defs>
+        <!-- 不再是纯黑。从上到下由深蓝灰过渡到近黑，
+             顶亮底暗 —— 烟火在上方，所以人是被上面照着的。
+             纯黑会看成一团剪纸，有了这点明暗才有体积。 -->
+        <!-- 用 userSpaceOnUse + 整个人的高度范围，而不是默认的 objectBoundingBox。
+             默认是「每个零件各自渐变」——那样每条腿会各自从亮到暗，
+             腿也被照得发亮，很假。按整个人的高度走才对。 -->
+        <!-- 「被烟火照亮」不是把整个人调亮 —— 那样会变成两个蓝色幽灵，
+             剪影感全丢。身体要保持很暗，亮的部分交给**边上那条光**。
+             这个渐变只是让上半身比下半身微微亮一点，有体积就够了。 -->
+        <linearGradient id="gFig" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="192">
+          <stop offset="0%"   stop-color="#1e2647"/>
+          <stop offset="34%"  stop-color="#131a37"/>
+          <stop offset="70%"  stop-color="#0a0e26"/>
+          <stop offset="100%" stop-color="#05070f"/>
+        </linearGradient>
+        <!-- 托住人物的一圈暖光，把他们从暗楼里分出来 -->
+        <radialGradient id="gFigHalo">
+          <stop offset="0%"   stop-color="#ffb45e" stop-opacity=".40"/>
+          <stop offset="50%"  stop-color="#ff9a44" stop-opacity=".15"/>
+          <stop offset="100%" stop-color="#ff8a30" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <ellipse class="rim" cx="148" cy="96" rx="124" ry="112" fill="url(#gFigHalo)"/>
+      <!-- 剪影是靠**外轮廓**说话的，所以「细节」只能往轮廓上加：
+           脖子那道缺口、肩线、大衣下摆、两条腿、鞋、头发 ——
+           里面画什么都没用，全是同一个黑。 -->
+
+      <!-- ==================================================================
+           两个人的比例说明（改这里之前先看一眼，不然很容易又做回 Q 版）：
+             头直径 24，全身高约 190 → 差不多 8 个头高，是时装插画的比例。
+             肩膀要比头宽出一圈（他 42、她 40），
+             **肩跟头差不多宽就会瞬间变成幼儿**，这是第一版丑的根源。
+             大衣要收腰、不张成梯形袋子；腿要够长够粗；脚要小。
+           ================================================================== -->
+
+      <!-- 他 -->
+      <g fill="url(#gFig)">
+        <!-- 大衣：盖到大腿就够，再长就变成长袍了。
+             下摆走一道软弧（直线下摆会像纸箱），腰上收一点点。
+             衣领要压在 y=36 以下 —— 头底在 30.5，中间那道缝就是脖子，
+             没有这道缝头就长在身体上了。 -->
+        <path d="M104,50 C104,43 112,42 126,42 C140,42 148,43 148,50 L146,110 Q126,118 106,110 Z"/>
+        <!-- 两条腿：长、站得开、留一道缝，腿才读得出来 -->
+        <path d="M107,108 L120,108 L118,188 L109,188 Z"/>
+        <path d="M132,108 L145,108 L143,188 L134,188 Z"/>
+        <!-- 鞋：小、扁。原来 18×13 的大圆球像小丑鞋 -->
+        <rect x="106" y="185" width="15" height="11" rx="3.5"/>
+        <rect x="131" y="185" width="15" height="11" rx="3.5"/>
+        <!-- 头用椭圆而不是正圆，正圆看着像球 -->
+        <ellipse cx="126" cy="18" rx="11" ry="12.5"/>
+        <!-- 短发：比头高一点点，轮廓就不是一颗蛋了 -->
+        <path d="M115,16 C115,4 120,0 126,0 C132,0 137,4 137,16
+                 C136,9 132,7 126,7 C120,7 116,9 115,16 Z"/>
+      </g>
+      <!-- 他肩上的围巾：整幅画里唯一一点颜色，暗红，不抢剪影。
+           要压在衣领上，不能盖住脖子那道缝。 -->
+      <path d="M113,38 Q126,46 139,38 Q139,50 126,50 Q113,50 113,38 Z" fill="#6b2233"/>
+      <path d="M133,44 Q143,49 141,62 Q135,58 130,50 Z" fill="#6b2233" opacity=".92"/>
+
+      <!-- 她（整体比他靠近，两个人的肩挨着。
+           离得开就变成「各站各的」，那是第一版丑的第二条原因） -->
+      <g id="herFig" fill="url(#gFig)">
+        <!-- 大衣：盖到大腿，下摆微微张开（女装张开是好看的，别开成袋子） -->
+        <path d="M150,66 C150,60 157,58 170,58 C183,58 190,60 190,66
+                 L191,114 Q170,122 149,114 Z"/>
+        <path d="M152,112 L163,112 L162,188 L153,188 Z"/>
+        <path d="M177,112 L188,112 L187,188 L178,188 Z"/>
+        <rect x="151" y="185" width="15" height="11" rx="3.5"/>
+        <rect x="176" y="185" width="15" height="11" rx="3.5"/>
+
+        <!-- 只把「头 + 头发 + 帽子」放进这一组。
+             靠过去的时候转这一组就够了 —— 身体跟着转就变成整个人歪倒，
+             脚还跟着荡出去，像摔跤。真的靠肩膀只有头在动。 -->
+        <g id="herHead">
+          <!-- 头发：从帽子底下钻出来，往下收，跟肩膀留出缺口 -->
+          <path d="M156,28 L156,40 Q160,52 170,52 Q180,52 184,40 L184,28 Z"/>
+          <!-- 头（椭圆，不是正圆） -->
+          <ellipse cx="170" cy="30" rx="11" ry="12"/>
+          <!-- 猫耳朵帽子：先帽顶，再两只耳朵。
+               耳朵要**矮而宽** —— 又细又高会变成兔子耳朵或者天线。 -->
+          <path d="M152,44 C152,28 158,18 170,18 C182,18 188,28 188,44 Z"/>
+          <path d="M151,44 L149,10 L167,26 Z"/>
+          <path d="M173,26 L191,10 L189,44 Z"/>
+
+          <g class="rim" fill="none" stroke="#ffcf8a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M151,44 L149,10 L167,26"/>
+            <path d="M189,44 L191,10 L173,26"/>
+            <path d="M152,42 C152,28 158,18 170,18 C182,18 188,28 188,42"/>
+          </g>
+        </g>
+
+        <g class="rim" fill="none" stroke="#ffcf8a" stroke-width="2.4" stroke-linecap="round">
+          <path d="M150,66 C150,60 157,58 170,58"/>
+        </g>
+      </g>
+
+      <!-- 他搂过去的手臂：要画在她这一段**后面**（SVG 里后画的在上层）。
+         两个人都是同一个黑，光靠色块分不出哪条是手臂 ——
+         所以让手臂的弧线**拱出她的肩线**，再在上沿描一条暖线。 -->
+      <path d="M143,50 Q168,38 194,62 L194,72 Q168,50 143,60 Z" fill="url(#gFig)"/>
+      <path d="M144,51 Q168,39 193,63" fill="none" stroke="#e6ab6d"
+            stroke-width="1.8" stroke-linecap="round" opacity=".55"/>
+
+      <!-- 他的轮廓光 -->
+      <g class="rim" fill="none" stroke="#ffcf8a" stroke-width="2.4" stroke-linecap="round">
+        <path d="M115,15 C115,5 120,2 126,2 C132,2 137,5 137,15"/>
+        <path d="M104,48 C104,43 112,42 126,42"/>
+        <path d="M144,51 Q168,39 193,63"/>
+      </g>
+    </svg>
+  </div>
+
+  <button class="sound" id="soundBtn" aria-label="打开声音" title="开/关声音">♪</button>
+
+  <div class="hud">
+    <p class="kicker" id="kicker">HAPPY NEW YEAR</p>
+    <p class="cd-label" id="cdLabel"></p>
+    <div class="cd" id="cd">
+      <div class="days" id="daysBox" style="display:none"><b id="dd">0</b>天</div>
+      <div class="unit u-h"><b id="hh">00</b><span>时</span></div>
+      <div class="colon c1">:</div>
+      <div class="unit u-m"><b id="mm">00</b><span>分</span></div>
+      <div class="colon c2">:</div>
+      <div class="unit u-s"><b id="ss">00</b><span>秒</span></div>
+    </div>
+    <p class="meet-line" id="meetLine"></p>
+
+    <!-- 两个人一起按的那条引线：两根手指同时按住才会点着 -->
+    <div class="fuse" id="fuse">
+      <svg viewBox="0 0 300 62" aria-hidden="true">
+        <defs>
+          <linearGradient id="fuseGrad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%"   stop-color="#ff9d4d"/>
+            <stop offset="55%"  stop-color="#ffd27f"/>
+            <stop offset="100%" stop-color="#fff6dd"/>
+          </linearGradient>
+        </defs>
+        <path id="fusePath" d="M8,31 Q36,9 64,31 T120,31 T176,31 T232,31 T288,31"
+              fill="none" stroke="rgba(170,195,240,.22)" stroke-width="4" stroke-linecap="round"/>
+        <path id="fuseBurn" d="M8,31 Q36,9 64,31 T120,31 T176,31 T232,31 T288,31"
+              fill="none" stroke="url(#fuseGrad)" stroke-width="4" stroke-linecap="round"/>
+        <circle id="fuseSpark" cx="8" cy="31" r="5.5" fill="#fff8e6" opacity="0"/>
+        <circle id="fuseSpark2" cx="8" cy="31" r="13" fill="#ffd27f" opacity="0"/>
+      </svg>
+      <span class="fuse-label" id="fuseLabel">两根手指一起按住</span>
+    </div>
+
+    <p class="hint" id="hint">点一下天，就能先放一颗</p>
+    <p class="big" id="big"></p>
+    <p class="finline" id="finline"></p>
+    <div class="acts" id="acts">
+      <button class="btn" id="replayBtn">再放一轮</button>
+      <button class="btn ghost" id="downBtn">往下看 ↓</button>
+    </div>
+  </div>
+
+  <p class="wake-badge" id="wakeBadge">屏幕不会熄灭</p>
+  <p class="scroll-hint" id="scrollHint">往下，还有一句话</p>
+</div>
+
+<!-- ======================= 二、信 ======================= -->
+<section class="letter-sec">
+  <div class="wrap">
+    <p class="kicker">A LETTER FOR YOU</p>
+    <div class="letter" id="letter"></div>
+    <p class="foot-note" id="footNote"></p>
+  </div>
+</section>
+
+<script>
+/* ==========================================================================
+   ①  所有要改的东西都在这个 CONFIG 里。改完保存，重新打开就是新的。
+       别删引号、逗号和结尾的分号。
+   ========================================================================== */
+const CONFIG = {
+
+  /* ② 称呼 —— 改这里 ------------------------------------------------------ */
+  herName: '宝贝',
+  myName: '宝贝',
+
+  /* ③ 跨年的那一刻 —— 最重要的一行，改这里 ---------------------------------
+     格式：'年-月-日T时:分:秒'
+     页面会在**真实时间**走到这一刻的那一秒，自己把烟花全放出来。          */
+  targetDate: '2027-01-01T00:00:00',
+
+  /* ④ 天上要炸出来的东西 --------------------------------------------------
+     数字用 markYear，四个字用 markWord（留空字符串 '' 就不炸它）。
+     注意：这里改的是「烟花炸成什么形状」，跟上面的日期没关系，可以不一样。 */
+  markYear: '2027',
+  markWord: '新年快乐',
+
+  /* ⑤ 屏幕上的字 ---------------------------------------------------------- */
+  kicker:     'HAPPY NEW YEAR',
+  cdLabel:    '距离 *{year}* 还有',
+  hint:       '点一下天放一颗 · 两根手指一起按住，放个大的',
+  bigText:    '新年快乐',
+  finaleLine: '又一年，我还在你旁边。',
+  replayBtn:  '再放一轮',
+  downBtn:    '往下看 ↓',
+  scrollHint: '往下，还有一句话',
+  footNote:   '做给你一个人的 · {homeCity} ⇄ {herCity}',
+
+  /* ⑤-2 两个人一起按的那条引线 ---------------------------------------------
+     需要两根手指同时按住才会点着，一根按不动。一个人玩不了。
+     dualHold 是要按多久（毫秒）。按住的时候别松手，松一根就退回。       */
+  dualLabel:  '两根手指一起按住',
+  dualFull:   '放！',                   /* 按满了、马上要射出去的那一下 */
+  dualHoldMs: 1800,
+  dualLine:   '这颗是我们一起放的。',
+
+  /* ⑤-3 离见到你还有几天 ---------------------------------------------------
+     跟圣诞那页填的是同一件事，两边记得改成一样。
+     零点那一刻这个数字会滚到 0，然后换成 meetDone 那句。
+     注意：只有真的归零了才会换那句话 —— 如果你填的见面日子不是元旦，
+     它就老老实实显示真实的剩余天数，不会骗你。                            */
+  meetDates: ['2027-01-01T00:00:00'],
+  meetLine:  '离见到你，还有 *{meetDays}* 天',
+  meetSoon:  '就快见到你了',            /* 不到一天的时候显示这句 */
+  meetDone:  '归零了。你就在我旁边。',   /* 真的归零了才显示这句 */
+
+  /* ⑤-4 火星落下来攒成的那排蜡烛，最多几支 --------------------------------- */
+  candleMax: 70,
+
+  /* ⑤-5 画面档位 ------------------------------------------------------------
+     手机上真放起来如果觉得卡（零点那阵齐射最吃性能），
+     把这一行改成 'mid' 或 'low' 就行，不用动别的地方。
+       high = 特效最足（默认）  mid = 火星少三成  low = 火星少一半出头 */
+  quality: 'high',
+
+  /* ⑥ 点天上的时候，偶尔弹出来的一句小字（不是每次都有） --------------------
+     留空数组 [] 就一句都不弹。                                            */
+  tapWords: [
+    '这一颗，先给你。',
+    '还有几分钟。',
+    '你看那边。',
+    '今年的第一颗。',
+    '别光看天，也看看我。'
+  ],
+
+  /* ⑦ 信 ------------------------------------------------------------------
+     {her} {myName} {year} {days} 会被自动替换。想删哪段就删哪段，
+     最后一段会自动变成右下角的落款。                                      */
+  letter: [
+    '{her}：',
+    '我们平时隔得远，看对方都得隔着屏幕。',
+    '但跨年不一样——跨年我们都在一块儿。',
+    '今年也是。我就在你旁边：你说什么我都听得见，你冷了我能把外套直接脱给你。',
+    '这一年我没什么大愿望。就想以后每一个跨年，我都在你旁边，一次都别少。',
+    '零点的钟声你听见了吗？我没听见。我只顾着看你了。',
+    '—— 爱你的{myName}'
+  ],
+
+  /* ⑧ 别的 ---------------------------------------------------------------- */
+  cities: { home: '长沙', her: '南昌' }
+};
+/* ============================= CONFIG 结束 ============================= */
+
+
+/* ==========================================================================
+   以下不用改
+   ========================================================================== */
+const $  = s => document.querySelector(s);
+const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const TAU = Math.PI * 2;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+/* 画面档位：手机上卡就把 CONFIG.quality 调下来 */
+const Q = ({ high: 1, mid: 0.7, low: 0.45 })[CONFIG.quality] || 1;
+
+/* ---------- 时间 ---------- */
+function parseDate(str){ const d = new Date(str); return isNaN(d.getTime()) ? null : d; }
+const TARGET = parseDate(CONFIG.targetDate);
+const YEAR = TARGET ? TARGET.getFullYear() : new Date().getFullYear();
+const START = null;   /* 这个页面不需要纪念日 */
+
+function override(str){
+  return String(str)
+    .replace(/\{her\}/g, CONFIG.herName)
+    .replace(/\{myName\}/g, CONFIG.myName)
+    .replace(/\{year\}/g, YEAR)
+    .replace(/\{homeCity\}/g, CONFIG.cities.home)
+    .replace(/\{herCity\}/g, CONFIG.cities.her);
+}
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function rich(s){ return esc(s).replace(/\*([^*]+)\*/g, '<b>$1</b>'); }
+const pad2 = n => (n < 10 ? '0' : '') + n;
+function startOfToday(){ const d = new Date(); d.setHours(0,0,0,0); return d; }
+/* 固定种子的随机数：天际线用，保证每次打开长得一模一样 */
+function mulberry32(a){
+  return function(){
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function vibrate(p){ if(navigator.vibrate) try{ navigator.vibrate(p); }catch(e){} }
+
+/* ==========================================================================
+   声音：全部现场合成，不加载任何音频文件。
+   所有声音都必须经过 Music.master —— 静音时 master 的音量是 0，
+   这样保证静音是真的静音（不会从别的地方漏出来）。
+   ========================================================================== */
+let AC = null;
+function ac(){
+  try{
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    if(AC.state === 'suspended') AC.resume();
+    return AC;
+  }catch(e){ return null; }
+}
+
+const Music = {
+  on:false, master:null, noise:null, ambTimer:null, on2:false,
+
+  init(){
+    const a = ac(); if(!a) return null;
+    if(!this.master){
+      this.master = a.createGain();
+      this.master.gain.value = 0;
+      this.master.connect(a.destination);
+    }
+    if(!this.noise){
+      const len = Math.round(a.sampleRate * 2);
+      const buf = a.createBuffer(1, len, a.sampleRate);
+      const d = buf.getChannelData(0);
+      for(let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      this.noise = buf;
+    }
+    return this.master;
+  },
+  noiseSrc(){ const s = ac().createBufferSource(); s.buffer = this.noise; s.loop = true; return s; },
+
+  /* 一个柔和的音（背景铺底用） */
+  tone(freq, when, dur, vol, type){
+    const a = ac(); if(!a || !this.master) return;
+    const t = when != null ? when : a.currentTime;
+    const o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
+    o.type = type || 'triangle';
+    o.frequency.value = freq;
+    f.type = 'lowpass'; f.frequency.value = 2600;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(f).connect(this.master);
+    o.start(t); o.stop(t + dur + 0.06);
+  },
+
+  /* 冲天炮的「咻」：一段往上滑的噪声 */
+  whoosh(){
+    const a = ac(); if(!a || !this.master || !this.on) return;
+    const t = a.currentTime, s = this.noiseSrc();
+    const f = a.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 2.2;
+    f.frequency.setValueAtTime(500, t);
+    f.frequency.exponentialRampToValueAtTime(2600, t + 0.75);
+    const g = a.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.05, t + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.8);
+    s.connect(f).connect(g).connect(this.master);
+    s.start(t); s.stop(t + 0.85);
+  },
+
+  /* 爆炸：低频一记闷响 + 一层噼啪 */
+  boom(vol){
+    const a = ac(); if(!a || !this.master || !this.on) return;
+    const t = a.currentTime, v = vol == null ? 0.5 : vol;
+    /* 闷响 */
+    const s = this.noiseSrc();
+    const f = a.createBiquadFilter(); f.type = 'lowpass';
+    f.frequency.setValueAtTime(900, t);
+    f.frequency.exponentialRampToValueAtTime(90, t + 0.5);
+    const g = a.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(v, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+    s.connect(f).connect(g).connect(this.master);
+    s.start(t); s.stop(t + 1.15);
+    /* 低频的那一下「咚」 */
+    const o = a.createOscillator(), og = a.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(120, t);
+    o.frequency.exponentialRampToValueAtTime(42, t + 0.32);
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.linearRampToValueAtTime(v * 0.55, t + 0.015);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+    o.connect(og).connect(this.master);
+    o.start(t); o.stop(t + 0.65);
+    /* 噼啪 */
+    if(v > 0.2) this.crackle(t + 0.05, Math.round(6 + v * 16));
+  },
+  crackle(when, n){
+    const a = ac(); if(!a || !this.master) return;
+    for(let i = 0; i < n; i++){
+      const t = when + Math.random() * 0.5;
+      const s = this.noiseSrc();
+      const f = a.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 2600;
+      const g = a.createGain();
+      const v = 0.05 * Math.random();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(v, t + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+      s.connect(f).connect(g).connect(this.master);
+      s.start(t); s.stop(t + 0.08);
+    }
+  },
+
+  /* 倒数最后十秒的「滴」 */
+  tick(last){
+    const a = ac(); if(!a || !this.master || !this.on) return;
+    this.tone(last ? 1320 : 880, null, last ? 0.7 : 0.28, last ? 0.16 : 0.1, 'sine');
+  },
+
+  /* 背景铺底：一段很慢的五声音阶，稀稀落落 */
+  ambient(){
+    if(!this.on) return;
+    const a = ac(); if(!a) return;
+    const scale = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25];
+    const t = a.currentTime + 0.05;
+    this.tone(scale[Math.floor(Math.random() * scale.length)], t, 2.6, 0.035);
+    if(Math.random() < 0.4) this.tone(scale[Math.floor(Math.random() * 4)], t + 0.4, 3.2, 0.03);
+    this.ambTimer = setTimeout(() => this.ambient(), rnd(900, 1900));
+  },
+
+  /* 零点那一串往上跑的琶音 */
+  flourish(){
+    if(!this.on) return;
+    const a = ac(); if(!a || !this.master) return;
+    const t = a.currentTime;
+    const run = [261.63,329.63,392.00,523.25,659.25,783.99,1046.50,1318.51];
+    run.forEach((f,i) => this.tone(f, t + i*0.11, 1.6, 0.075, 'sine'));
+    this.tone(130.81, t, 3.4, 0.09, 'triangle');
+    this.tone(196.00, t + 0.2, 3.4, 0.07, 'triangle');
+  },
+
+  toggle(){
+    const a = ac(); if(!a) return;
+    this.init();
+    this.on = !this.on;
+    const g = this.master.gain, now = a.currentTime;
+    g.cancelScheduledValues(now); g.setValueAtTime(g.value, now);
+    g.linearRampToValueAtTime(this.on ? 0.9 : 0, now + (this.on ? 1.2 : 0.5));
+    if(this.on && !this.ambTimer) this.ambient();
+    if(!this.on){ clearTimeout(this.ambTimer); this.ambTimer = null; }
+    const b = $('#soundBtn');
+    b.classList.toggle('on', this.on);
+    b.textContent = this.on ? '♫' : '♪';
+    b.setAttribute('aria-label', this.on ? '关闭声音' : '打开声音');
+  }
+};
+
+/* ==========================================================================
+   星空 + 天际线 + 天台（画一次，改尺寸才重画）
+   ========================================================================== */
+const ROOF = 0.10;          /* 天台那条带占屏幕高度的比例，跟 CSS 的 --roof 保持一致 */
+const Sky = {
+  cv:null, ctx:null, w:0, h:0, dpr:1,
+
+  init(){
+    this.cv = $('#bg');
+    this.ctx = this.cv.getContext && this.cv.getContext('2d');
+    if(!this.ctx) return;
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+  },
+  resize(){
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.dpr = dpr;
+    this.w = this.cv.clientWidth || window.innerWidth;
+    this.h = this.cv.clientHeight || window.innerHeight;
+    this.cv.width = Math.round(this.w * dpr);
+    this.cv.height = Math.round(this.h * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.draw();
+    /* 人站在天台上沿：用同一个数去摆，两边不会错开 */
+    const fig = $('#figures');
+    if(fig) fig.style.bottom = (ROOF * 100) + '%';
+  },
+  draw(){
+    const c = this.ctx, w = this.w, h = this.h;
+    const R = mulberry32(20270101);   /* 固定种子：天际线每次都长一样，
+                                         不然每次打开构图都变，设计和验证都没法对上 */
+    c.clearRect(0, 0, w, h);
+    const horizon = h * (1 - ROOF);
+
+    /* 星星 */
+    const n = REDUCED ? 70 : 150;
+    for(let i = 0; i < n; i++){
+      const x = R() * w;
+      const y = R() * horizon * 0.9;
+      const r = R() < 0.9 ? 0.5 + R() * 0.7 : 1.2 + R() * 0.8;
+      const a = (0.15 + R() * 0.6) * (1 - y / horizon * 0.75);
+      c.beginPath(); c.arc(x, y, r, 0, TAU);
+      c.fillStyle = 'rgba(226,236,255,' + a.toFixed(2) + ')';
+      c.fill();
+    }
+
+    /* 城市上空的「光穹」：城市自己把天照亮的那一片。
+       除了写实，它还有个用处 —— 两个人是黑剪影，
+       后面没有这层光他们就会糊在黑色的楼里，根本看不见。 */
+    const dome = c.createLinearGradient(0, horizon - h * 0.34, 0, horizon);
+    dome.addColorStop(0,    'rgba(110,140,215,0)');
+    dome.addColorStop(0.55, 'rgba(120,150,220,.08)');
+    dome.addColorStop(0.85, 'rgba(135,165,230,.17)');
+    dome.addColorStop(1,    'rgba(155,185,240,.26)');
+    c.fillStyle = dome;
+    c.fillRect(0, horizon - h * 0.34, w, h * 0.34);
+
+    /* 留一个缺口：两个人的头顶要对着「光穹」，
+       背后顶着一栋楼的话，黑剪影又糊回黑楼里去了。
+       缺口的位置得跟着人物走 —— 竖屏人物居中，横屏挪到了左三分之一。 */
+    const land = w > h;
+    const notch = land
+      ? { x0: w * 0.13, x1: w * 0.41, max: 0.07 }
+      : { x0: w * 0.34, x1: w * 0.66, max: 0.07 };
+    /* 远处一层楼（矮、淡） */
+    this.skyline(c, R, horizon, 0.13, '#141c3e', 0.6, false, notch);
+    /* 近处一层楼（高、深、带窗） */
+    this.skyline(c, R, horizon, 0.22, '#080d20', 0.97, true, notch);
+
+    /* 天台：一条略亮的深色带。比人物浅一点点，他们的下半身才看得出来。 */
+    c.fillStyle = '#0a0e1e';
+    c.fillRect(0, horizon, w, h - horizon);
+    const grd = c.createLinearGradient(0, horizon - 3, 0, horizon + 16);
+    grd.addColorStop(0, 'rgba(165,190,240,.34)');
+    grd.addColorStop(1, 'rgba(165,190,240,0)');
+    c.fillStyle = grd;
+    c.fillRect(0, horizon - 3, w, 18);
+    c.fillStyle = 'rgba(200,220,255,.3)';
+    c.fillRect(0, horizon - 1, w, 1);
+  },
+  skyline(c, R, horizon, maxH, color, alpha, windows, notch){
+    const w = this.w;
+    let x = -20;
+    c.save();
+    c.globalAlpha = alpha;
+    while(x < w + 20){
+      const bw = 26 + R() * 62;
+      const inNotch = notch && x + bw > notch.x0 && x < notch.x1;
+      /* 高度要拉开：矮的 0.06、高的到 maxH，再偶尔来一栋特别高的。
+         （之前这里写成了 0.30 + R()*(0.27-0.30)，区间是负的，
+           结果所有楼一样高，整条天际线成了一堵墙。） */
+      let bh = horizon * (0.06 + R() * maxH);
+      if(R() < 0.1) bh = horizon * (maxH + 0.10 + R() * 0.10);
+      if(inNotch) bh = Math.min(bh, horizon * notch.max);
+      const by = horizon - bh;
+      c.fillStyle = color;
+      c.fillRect(x, by, bw, bh + 2);
+      /* 有些楼顶上有天线，天际线才不像一堵墙 */
+      if(R() < 0.3){
+        const ax = x + bw * (0.25 + R() * 0.5);
+        c.fillRect(ax, by - 12 - R() * 26, 1.6, 14 + R() * 26);
+      }
+      if(windows){
+        const cols = Math.max(1, Math.floor((bw - 10) / 11));
+        const rows = Math.max(1, Math.floor((bh - 12) / 14));
+        for(let i = 0; i < cols; i++){
+          for(let j = 0; j < rows; j++){
+            if(R() < 0.74) continue;                 /* 稀疏一点，不然像马赛克 */
+            c.fillStyle = R() < 0.75
+              ? 'rgba(255,214,150,' + (0.16 + R() * 0.3).toFixed(2) + ')'
+              : 'rgba(180,215,255,' + (0.13 + R() * 0.2).toFixed(2) + ')';
+            c.fillRect(x + 5 + i * 11, by + 8 + j * 14, 3, 4);
+          }
+        }
+      }
+      x += bw + 2 + R() * 20;                        /* 楼之间留出天 */
+    }
+    c.restore();
+  }
+};
+
+/* ==========================================================================
+   天台边上那排蜡烛：烟花落下来的火星攒成的。
+   先把一支蜡烛渲染成一张小图（sprite），之后每支只要 drawImage 一下，
+   比每帧现画渐变色便宜得多。
+   ========================================================================== */
+const Candles = {
+  cv:null, ctx:null, list:[], sprite:null, dpr:1, last:0,
+
+  init(){
+    this.cv = $('#candles');
+    this.ctx = this.cv.getContext && this.cv.getContext('2d');
+    if(!this.ctx) return;
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+  },
+  resize(){
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.dpr = dpr;
+    this.w = this.cv.clientWidth || window.innerWidth;
+    this.h = this.cv.clientHeight || window.innerHeight;
+    this.cv.width = Math.round(this.w * dpr);
+    this.cv.height = Math.round(this.h * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  },
+  /* 造一支蜡烛的贴图：外面一圈暖光 + 中间一个小火苗 */
+  makeSprite(){
+    const S = 96;
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const x = c.getContext('2d');
+    const g = x.createRadialGradient(S/2, S/2, 0, S/2, S/2, S/2);
+    g.addColorStop(0,    'rgba(255,246,214,0.95)');
+    g.addColorStop(0.10, 'rgba(255,220,150,0.65)');
+    g.addColorStop(0.30, 'rgba(255,180,90,0.26)');
+    g.addColorStop(0.62, 'rgba(255,150,70,0.07)');
+    g.addColorStop(1,    'rgba(255,140,60,0)');
+    x.fillStyle = g;
+    x.fillRect(0, 0, S, S);
+    this.sprite = c;
+  },
+  add(x){
+    const max = CONFIG.candleMax || 70;
+    if(this.list.length >= max) return;
+    /* 挨太近就并进去，免得挤成一坨 */
+    for(let i = 0; i < this.list.length; i++){
+      if(Math.abs(this.list[i].x - x) < 7) return;
+    }
+    this.list.push({ x, t: Math.random() * 10, s: rnd(0.72, 1.2) });
+  },
+  draw(now){
+    const c = this.ctx;
+    if(!c || !this.list.length) return;
+    if(!this.sprite) this.makeSprite();
+    c.clearRect(0, 0, this.w, this.h);
+    const hy = this.h * (1 - ROOF);
+    c.globalCompositeOperation = 'lighter';
+    const t = now * 0.001;
+    for(let i = 0; i < this.list.length; i++){
+      const k = this.list[i];
+      /* 火苗跳动 */
+      const fl = 0.78 + 0.22 * Math.sin(t * 7.3 + k.t) * Math.sin(t * 3.1 + k.t * 1.7);
+      const s = 22 * k.s * (0.9 + fl * 0.2);
+      c.globalAlpha = 0.55 + fl * 0.45;
+      c.drawImage(this.sprite, k.x - s / 2, hy - 7 - s / 2, s, s);
+    }
+    c.globalAlpha = 1;
+    c.globalCompositeOperation = 'source-over';
+  }
+};
+
+/* ==========================================================================
+   离见到你还有几天。零点那一刻滚到 0。
+   只有真的归零了才会显示 meetDone —— 见面日子填的不是元旦的话，
+   它老老实实显示真实天数，不会骗人。
+   ========================================================================== */
+const Meet = {
+  el:null, prev:null, done:false,
+
+  init(){
+    this.el = $('#meetLine');
+    this.render();
+  },
+  /* 跟上面那个大倒计时用**同一套算法**（剩余时长取整）。
+     之前这里按日历天数四舍五入，结果同一个日期，
+     上面显示 21 天、下面显示 22 天 —— 自己打自己。 */
+  days(){
+    const now = Date.now();
+    const list = (CONFIG.meetDates || [])
+      .map(parseDate).filter(Boolean)
+      .filter(d => d.getTime() >= now)
+      .sort((a, b) => a - b);
+    if(!list.length) return null;
+    return Math.max(0, Math.floor((list[0].getTime() - now) / 86400000));
+  },
+  paint(v){
+    if(!this.el) return;
+    if(v <= 0){ this.el.textContent = override(CONFIG.meetSoon); return; }
+    this.el.innerHTML = rich(override(CONFIG.meetLine)).replace('{meetDays}', '<b>' + v + '</b>');
+  },
+  render(){
+    const n = this.days();
+    if(n === null){ if(this.el) this.el.style.display = 'none'; return; }
+    this.prev = n;
+    this.paint(n);
+  },
+  /* 零点那一刻滚一次 */
+  roll(){
+    if(!this.el || this.done) return;
+    const n = this.days();
+    if(n === null) return;
+    const from = this.prev == null ? n : this.prev;
+    this.prev = n;
+    const t0 = performance.now(), dur = 1300;
+    const step = now => {
+      const k = Math.min(1, (now - t0) / dur);
+      /* 滚到 0 之前就停住，直接换成那句 —— 中间闪一下「就快见到你了」很多余 */
+      this.paint(Math.max(1, Math.round(from + (n - from) * k)));
+      if(k < 1){ requestAnimationFrame(step); return; }
+      if(n === 0){
+        this.done = true;
+        setTimeout(() => {
+          this.el.classList.add('zero');
+          this.el.textContent = override(CONFIG.meetDone);
+        }, 320);
+      }
+    };
+    requestAnimationFrame(step);
+  }
+};
+
+/* ==========================================================================
+   两个人一起按的那条引线
+   需要两根手指同时按住才会点着。一根按不动 —— 这是这页里唯一
+   把「我们在一起」变成规则本身的东西，不是画面里多画了个人。
+   ========================================================================== */
+const Fuse = {
+  el:null, path:null, burn:null, s1:null, s2:null, label:null,
+  len:300, on:false, p:0, hold:1.8, done:false,
+
+  init(){
+    this.el = $('#fuse'); this.path = $('#fusePath'); this.burn = $('#fuseBurn');
+    this.s1 = $('#fuseSpark'); this.s2 = $('#fuseSpark2'); this.label = $('#fuseLabel');
+    if(!this.path) return;
+    try{ this.len = this.path.getTotalLength() || 300; }catch(e){ this.len = 300; }
+    this.burn.style.strokeDasharray = this.len;
+    this.burn.style.strokeDashoffset = this.len;
+  },
+  start(){
+    if(this.on || !this.path) return;
+    this.on = true; this.p = 0; this.done = false;
+    this.hold = Math.max(0.5, (CONFIG.dualHoldMs || 1800) / 1000);
+    this.el.classList.add('on');
+    this.el.classList.remove('full');
+    this.label.textContent = CONFIG.dualLabel || '两根手指一起按住';
+    vibrate(16);
+  },
+  abort(){
+    if(!this.on) return;
+    this.on = false; this.p = 0;
+    this.el.classList.remove('on', 'full');
+    this.burn.style.strokeDashoffset = this.len;
+    if(this.s1) this.s1.setAttribute('opacity', 0);
+    if(this.s2) this.s2.setAttribute('opacity', 0);
+  },
+  update(dt){
+    if(!this.on) return;
+    this.p = Math.min(1, this.p + dt / this.hold);
+    this.burn.style.strokeDashoffset = this.len * (1 - this.p);
+    try{
+      const pt = this.path.getPointAtLength(this.len * this.p);
+      const fl = 0.75 + 0.25 * Math.sin(performance.now() * 0.03);
+      this.s1.setAttribute('cx', pt.x); this.s1.setAttribute('cy', pt.y);
+      this.s1.setAttribute('opacity', fl);
+      this.s2.setAttribute('cx', pt.x); this.s2.setAttribute('cy', pt.y);
+      this.s2.setAttribute('opacity', fl * 0.35);
+    }catch(e){}
+    if(this.p >= 1 && !this.done){
+      this.done = true;
+      this.el.classList.add('full');
+      this.label.textContent = CONFIG.dualFull || '放！';
+      this.ignite();
+    }
+  },
+  ignite(){
+    vibrate([14, 44, 26]);
+    const xs = [0.40, 0.50, 0.60];
+    xs.forEach((fx, i) => setTimeout(() => {
+      FW.launch(FW.w * fx + rnd(-30, 30), FW.h * rnd(0.12, 0.30), {
+        big: i === 1, type: i === 1 ? 'cross' : null, col: [255, 210, 127]
+      });
+    }, i * 150));
+    popWord(CONFIG.dualLine || '这颗是我们一起放的。');
+    setTimeout(() => this.abort(), 900);
+  }
+};
+
+/* ==========================================================================
+   屏幕常亮：他们要在寒风里举着手机等十分钟，屏幕一锁就全毁了。
+   需要 https（GitHub Pages 是），file:// 打不开也没关系，静默失败。
+   ========================================================================== */
+const Wake = {
+  lock:null, tried:false,
+  async ensure(){
+    try{
+      if(!('wakeLock' in navigator) || this.lock || document.hidden) return false;
+      this.lock = await navigator.wakeLock.request('screen');
+      this.lock.addEventListener('release', () => { this.lock = null; });
+      if(!this.tried){
+        this.tried = true;
+        const b = $('#wakeBadge');
+        if(b){ b.classList.add('on'); setTimeout(() => b.classList.remove('on'), 3200); }
+      }
+      return true;
+    }catch(e){ return false; }
+  }
+};
+document.addEventListener('visibilitychange', () => { if(!document.hidden) Wake.ensure(); });
+
+/* ==========================================================================
+   烟花引擎
+   渲染手法：每帧先用 destination-out 擦掉一点点，再开 lighter 画新的。
+   这样旧的火星会留下发光的拖尾，自然就「绚烂」了。
+   ========================================================================== */
+const FW = {
+  cv:null, ctx:null, w:0, h:0, dpr:1, u:1,
+  rockets:[], sparks:[], motes:[],
+  glow:0, roofY:0, lastCandle:0,
+  MAX: REDUCED ? 900 : Math.round(3200 * Q),
+
+  /* 颜色：金色为主，配玫红、青、品红 */
+  COLORS: [
+    [255,210,127],[255,176,90],[255,120,150],[255,110,200],
+    [150,225,255],[190,170,255],[255,246,214],[160,255,200]
+  ],
+
+  init(){
+    this.cv = $('#fw');
+    this.ctx = this.cv.getContext && this.cv.getContext('2d');
+    if(!this.ctx) return;
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    this.last = performance.now();
+    requestAnimationFrame(t => this.frame(t));
+  },
+  resize(){
+    const dpr = Math.min(1.75, window.devicePixelRatio || 1);
+    this.dpr = dpr;
+    this.w = this.cv.clientWidth || window.innerWidth;
+    this.h = this.cv.clientHeight || window.innerHeight;
+    this.cv.width = Math.round(this.w * dpr);
+    this.cv.height = Math.round(this.h * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.u = this.h / 820;          /* 尺度单位：不同屏幕看起来差不多大 */
+    this.roofY = this.h * (1 - ROOF);
+    this.makeMotes();
+  },
+  /* 天上飘的那层浮尘。数量不多，但静止的时候画面是活的。 */
+  makeMotes(){
+    const n = REDUCED ? 12 : 44;
+    this.motes = [];
+    for(let i = 0; i < n; i++){
+      const warm = Math.random() < 0.5;
+      this.motes.push({
+        x: Math.random() * this.w,
+        y: Math.random() * this.roofY,
+        vx: (Math.random() - 0.5) * 6,
+        vy: -2 - Math.random() * 7,
+        r: 0.6 + Math.random() * 1.5,
+        a: 0.10 + Math.random() * 0.28,
+        ph: Math.random() * TAU,
+        css: warm ? 'rgb(255,225,170)' : 'rgb(200,225,255)'
+      });
+    }
+  },
+
+  launch(tx, ty, opts){
+    opts = opts || {};
+    const x0 = tx * 0.45 + this.w * rnd(0.28, 0.72) * 0.55;
+    const sx = Math.max(this.w * 0.06, Math.min(this.w * 0.94, x0));
+    this.rockets.push({
+      sx, sy: this.h * (1 - ROOF) + 6,
+      tx, ty, t: 0, dur: opts.dur || rnd(0.72, 1.05),
+      col: opts.col || pick(this.COLORS),
+      type: opts.type || null,
+      big: !!opts.big,
+      text: opts.text || null,
+      silent: !!opts.silent
+    });
+    if(!opts.silent && Music.on) Music.whoosh();
+  },
+
+  explode(x, y, col, opts){
+    opts = opts || {};
+    const u = this.u;
+    const kind = opts.type || pick(['peony','peony','chrys','ring','willow','cross','strobe','peony']);
+    const speed = (opts.speed || rnd(150, 240)) * u;
+    const n = Math.round((opts.count || rnd(150, 220)) * (REDUCED ? 0.45 : 1) * Q);
+    const life = opts.life || rnd(1.3, 2.1);
+
+    /* 亮度色阶：烫白 → 本色 → 暗下去，8 档。
+       整簇共用这一组字符串，每帧只是按下标取，不现拼颜色（省 GC）。 */
+    const hot  = [Math.min(255, col[0] * 0.3 + 232), Math.min(255, col[1] * 0.3 + 232), Math.min(255, col[2] * 0.3 + 218)];
+    const dark = [col[0] * 0.38, col[1] * 0.38, col[2] * 0.34];
+    const pal = [];
+    for(let i = 0; i < 8; i++){
+      const k = i / 7;
+      const a = k <= 0.5 ? hot : col, b = k <= 0.5 ? col : dark;
+      const w = k <= 0.5 ? k / 0.5 : (k - 0.5) / 0.5;
+      pal.push('rgb(' + Math.round(a[0] + (b[0] - a[0]) * w) + ',' +
+                        Math.round(a[1] + (b[1] - a[1]) * w) + ',' +
+                        Math.round(a[2] + (b[2] - a[2]) * w) + ')');
+    }
+
+    const add = (ang, sp, sz, lf, extra) => {
+      const s = Object.assign({
+        x, y, px: x, py: y,
+        vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp,
+        css: 'rgb(' + col[0] + ',' + col[1] + ',' + col[2] + ')',
+        pal, glow: true,
+        /* 三成的火星会一直明灭 —— 这一下最能把「绚」拉起来 */
+        tw: Math.random() < 0.3 ? rnd(16, 40) : 0,
+        ph: Math.random() * TAU,
+        size: sz, life: lf, max: lf,
+        g: 46 * u, drag: 0.972
+      }, extra || {});
+      this.sparks.push(s);
+    };
+
+
+    if(kind === 'ring'){
+      for(let i = 0; i < n; i++){
+        const a = (i / n) * TAU;
+        add(a, speed * 0.95, rnd(1.1, 2.0) * this.dpr, life);
+      }
+      /* 斜着的第二个环，看起来有立体感 */
+      for(let i = 0; i < Math.round(n * 0.5); i++){
+        const a = (i / (n * 0.5)) * TAU;
+        add(a, speed * 0.62, rnd(0.9, 1.7) * this.dpr, life * 0.85);
+      }
+    } else if(kind === 'willow'){
+      for(let i = 0; i < n; i++){
+        const a = Math.random() * TAU;
+        add(a, speed * rnd(0.35, 0.95), rnd(1.2, 2.2) * this.dpr, life * 1.7,
+            { g: 78 * u, drag: 0.985 });
+      }
+    } else if(kind === 'cross'){
+      for(let i = 0; i < n; i++){
+        const a = Math.random() * TAU;
+        add(a, speed * rnd(0.5, 1), rnd(1.1, 1.9) * this.dpr, life, { split: rnd(0.5, 0.8) });
+      }
+    } else if(kind === 'chrys'){
+      for(let i = 0; i < n; i++){
+        const a = Math.random() * TAU;
+        add(a, speed * rnd(0.45, 1), rnd(1.0, 1.9) * this.dpr, life * 1.25,
+            { g: 62 * u, drag: 0.98 });
+      }
+    } else if(kind === 'strobe'){
+      /* 白闪型：一大圈会闪的火星，炸开那一下晃眼睛 */
+      for(let i = 0; i < n * 1.2; i++){
+        const a = Math.random() * TAU;
+        add(a, speed * rnd(0.55, 1.05), rnd(1.2, 2.2) * this.dpr, life * 1.15,
+            { tw: rnd(22, 48), g: 44 * u, drag: 0.976 });
+      }
+    } else if(kind === 'dandelion'){
+      /* 蒲公英：飞得远、落得慢、拖尾长，一整朵挂在天上不散 */
+      for(let i = 0; i < n * 0.7; i++){
+        const a = Math.random() * TAU;
+        add(a, speed * rnd(0.85, 1.08), rnd(1.7, 2.8) * this.dpr, life * 2.1,
+            { g: 20 * u, drag: 0.991 });
+      }
+    } else if(kind === 'palm'){
+      /* 棕榈：十几条粗壮的弧线，像一只手张开 */
+      for(let i = 0; i < 16; i++){
+        const a = (i / 16) * TAU + rnd(-0.07, 0.07);
+        add(a, speed * rnd(0.78, 1.06), rnd(3.0, 4.3) * this.dpr, life * 1.6,
+            { g: 56 * u, drag: 0.989 });
+      }
+    } else {
+      for(let i = 0; i < n; i++){
+        const a = Math.random() * TAU;
+        /* 球壳分布：大部分落在壳上，看起来才像炸开的球 */
+        const sp = speed * (0.55 + Math.pow(Math.random(), 0.35) * 0.45);
+        add(a, sp, rnd(1.0, 2.0) * this.dpr, life);
+      }
+    }
+
+    /* 落下来的火星：慢慢往下飘，飘到天台边会被接住，变成一支蜡烛 */
+    if(!REDUCED){
+      const nEmber = opts.big ? 8 : 3;
+      for(let i = 0; i < nEmber; i++){
+        const a = rnd(Math.PI * 0.15, Math.PI * 0.85);      /* 朝下的方向 */
+        this.sparks.push({
+          x, y, px: x, py: y,
+          vx: Math.cos(a) * rnd(18, 70) * u,
+          vy: Math.sin(a) * rnd(18, 70) * u,
+          css: 'rgb(255,190,112)', size: rnd(1, 1.9) * this.dpr,
+          life: 9, max: 9, g: 130 * u, drag: 0.9975, ember: true
+        });
+      }
+    }
+
+    /* 中心那团白光：爆炸那一下的「劲」全靠它和全屏闪来给。
+       别太大，不然糊成一个白球。 */
+    if(!opts.noCore){
+      const m = opts.big ? 20 : 12;
+      for(let i = 0; i < m; i++){
+        const a = Math.random() * TAU;
+        this.sparks.push({
+          x, y, px: x, py: y,
+          vx: Math.cos(a) * rnd(14, 30) * u, vy: Math.sin(a) * rnd(14, 30) * u,
+          css: 'rgb(255,246,225)', size: rnd(2.6, 4.2) * this.dpr,
+          life: rnd(0.26, 0.4), max: 0.4,
+          glow: true, g: 20 * u, drag: 0.9
+        });
+      }
+    }
+    this.glow = Math.min(1, this.glow + (opts.big ? 0.95 : 0.5));
+    this.glowY = y;
+  },
+
+  /* 把一段文字炸成字：先把字画到离屏 canvas 上，再采样像素当火星的目标位置 */
+  textPoints(text){
+    const oc = document.createElement('canvas');
+    const octx = oc.getContext('2d');
+    if(!octx) return [];
+    const F = 'bold 200px "PingFang SC","Hiragino Sans GB","Microsoft YaHei","Songti SC",sans-serif';
+    octx.font = F;
+    const tw = Math.ceil(octx.measureText(text).width) + 60;
+    const th = 280;
+    oc.width = tw; oc.height = th;
+    const c = oc.getContext('2d');
+    c.font = F; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = '#fff';
+    c.fillText(text, tw / 2, th / 2);
+    const d = c.getImageData(0, 0, tw, th).data;
+    /* 先数一下有多少个像素，好决定隔几个取一个 */
+    let filled = 0;
+    for(let i = 3; i < d.length; i += 4) if(d[i] > 140) filled++;
+    const MAXPTS = 820;
+    const stride = Math.max(1, Math.round(Math.sqrt(filled / MAXPTS)));
+    const pts = [];
+    for(let y = 0; y < th; y += stride){
+      for(let x = 0; x < tw; x += stride){
+        if(d[(y * tw + x) * 4 + 3] > 140){
+          pts.push([(x - tw / 2) / tw, (y - th / 2) / tw]);
+        }
+      }
+    }
+    return { pts, ratio: th / tw };
+  },
+
+  explodeText(x, y, text, opts){
+    opts = opts || {};
+    const t = this.textPoints(text);
+    if(!t.pts.length) return false;
+    const u = this.u;
+    /* 竖屏时宽度是短板、横屏时高度是短板，两个都卡住才不会撑出天外 */
+    const scale = Math.min(this.w * 0.86, this.h * 0.78);
+    const col = opts.col || [255,222,150];
+    const css = 'rgb(' + col[0] + ',' + col[1] + ',' + col[2] + ')';
+    const n = t.pts.length;
+    for(let i = 0; i < n; i++){
+      const p = t.pts[i];
+      const tx = x + p[0] * scale;
+      const ty = y + p[1] * scale;
+      const a0 = Math.random() * TAU;
+      const sp = rnd(120, 300) * u;
+      this.sparks.push({
+        x, y, px: x, py: y,
+        vx: Math.cos(a0) * sp, vy: Math.sin(a0) * sp,
+        css, size: rnd(2.2, 3.4) * this.dpr,
+        life: 3.6, max: 3.6,
+        g: 30 * u, drag: 0.965,
+        /* 这颗火星的使命是飞到 tx,ty 去站好 */
+        form: { tx, ty, t: 0, fx: null, fy: null }
+      });
+    }
+    /* 字周围撒一点金粉。
+       别太多也别太快 —— 之前 90 颗 280~520 速度，会在字成型之前
+       先糊成一个白球，把字盖住。 */
+    for(let i = 0; i < 46; i++){
+      const a = Math.random() * TAU;
+      this.sparks.push({
+        x, y, px: x, py: y,
+        vx: Math.cos(a) * rnd(170, 360) * u, vy: Math.sin(a) * rnd(170, 360) * u,
+        css: 'rgb(255,232,180)', size: rnd(0.9, 1.7) * this.dpr,
+        life: 1.0, max: 1.0, g: 34 * u, drag: 0.94
+      });
+    }
+    this.glow = 1;
+    return true;
+  },
+
+  step(dt){
+    const u = this.u;
+    /* 冲天炮 */
+    for(let i = this.rockets.length - 1; i >= 0; i--){
+      const r = this.rockets[i];
+      r.t += dt;
+      const k = Math.min(1, r.t / r.dur);
+      const e = 1 - Math.pow(1 - k, 2.1);           /* 先快后慢 */
+      const px = r.px == null ? r.sx : r.px;
+      const py = r.py == null ? r.sy : r.py;
+      r.x = r.sx + (r.tx - r.sx) * e;
+      r.y = r.sy + (r.ty - r.sy) * e - Math.sin(k * Math.PI) * 22 * u;   /* 一点点弧线 */
+      /* 尾迹 */
+      if(!REDUCED){
+        this.sparks.push({
+          x: r.x, y: r.y, px, py,
+          vx: rnd(-14, 14) * u, vy: rnd(10, 40) * u,
+          css: 'rgb(255,214,150)', size: rnd(1, 2) * this.dpr,
+          life: 0.42, max: 0.42, g: 30 * u, drag: 0.9
+        });
+      }
+      r.px = r.x; r.py = r.y;
+      if(k >= 1){
+        if(r.text) this.explodeText(r.x, r.y, r.text, { col: [255,222,150] });
+        else this.explode(r.x, r.y, r.col, { type: r.type, big: r.big });
+        if(!r.silent && Music.on) Music.boom(r.big ? 0.62 : rnd(0.26, 0.44));
+        if(r.big) this.flashScreen();
+        this.rockets.splice(i, 1);
+      }
+    }
+
+    /* 火星 */
+    for(let i = this.sparks.length - 1; i >= 0; i--){
+      const s = this.sparks[i];
+      if(s.form){
+        /* 成字的三步：先像普通烟花一样炸开 → 再往目标位置收 → 最后停在字上抖着淡出。
+           一上来就往目标飞会像「聚拢的星星」，不像烟花。 */
+        s.form.t += dt;
+        const T1 = 0.40, T2 = T1 + 0.55;
+        if(s.form.t < T1){
+          s.vy += s.g * dt;
+          const dr = Math.pow(s.drag, dt * 60);
+          s.vx *= dr; s.vy *= dr;
+          s.px = s.x; s.py = s.y;
+          s.x += s.vx * dt; s.y += s.vy * dt;
+        } else if(s.form.t < T2){
+          if(s.form.fx == null){ s.form.fx = s.x; s.form.fy = s.y; }
+          const k = (s.form.t - T1) / (T2 - T1);
+          const e = 1 - Math.pow(1 - k, 3);
+          s.px = s.x; s.py = s.y;
+          s.x = s.form.fx + (s.form.tx - s.form.fx) * e;
+          s.y = s.form.fy + (s.form.ty - s.form.fy) * e;
+          s.life = Math.max(s.life, 1.2);          /* 别在字成之前就灭了 */
+        } else {
+          s.px = s.x; s.py = s.y;
+          s.x = s.form.tx + Math.sin(s.form.t * 2.4 + s.size * 11) * 0.75;
+          s.y = s.form.ty + Math.cos(s.form.t * 1.9 + s.size * 7) * 0.75;
+          s.vx = 0; s.vy = 0;
+          s.life -= dt * 0.62;
+        }
+      } else {
+        s.vy += s.g * dt;
+        const dr = Math.pow(s.drag, dt * 60);
+        s.vx *= dr; s.vy *= dr;
+        s.px = s.x; s.py = s.y;
+        s.x += s.vx * dt; s.y += s.vy * dt;
+      }
+      s.life -= dt;
+      /* 十字花：飞到一半再裂一次 */
+      if(s.split && s.life < s.max * s.split){
+        s.split = 0;
+        for(let k = 0; k < 4; k++){
+          const a = Math.random() * TAU;
+          this.sparks.push({
+            x: s.x, y: s.y, px: s.x, py: s.y,
+            vx: s.vx * 0.3 + Math.cos(a) * 70 * u,
+            vy: s.vy * 0.3 + Math.sin(a) * 70 * u,
+            css: s.css, pal: s.pal, glow: true, tw: rnd(20, 38), ph: Math.random() * TAU,
+            size: s.size * 0.75, life: 0.7, max: 0.7, g: 30 * u, drag: 0.94
+          });
+        }
+      }
+      /* 天台边把火星接住：一部分留下来变成一支蜡烛。
+         这个判断还有个作用 —— 不让火星画到天台和人物身上去。 */
+      if(s.y >= this.roofY){
+        if(s.ember && !REDUCED && Math.random() < 0.12 &&
+           performance.now() - this.lastCandle > 45){
+          this.lastCandle = performance.now();
+          Candles.add(s.x);
+        }
+        this.sparks.splice(i, 1);
+        continue;
+      }
+      if(s.life <= 0) this.sparks.splice(i, 1);
+    }
+    /* 浮尘慢慢往上飘 */
+    for(let i = 0; i < this.motes.length; i++){
+      const m = this.motes[i];
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      if(m.y < -8){ m.y = this.roofY + 8; m.x = Math.random() * this.w; }
+      if(m.x < -8) m.x = this.w + 8;
+      else if(m.x > this.w + 8) m.x = -8;
+    }
+
+    this.sparks = this.sparks.slice(-this.MAX);
+    this.glow *= Math.pow(0.90, dt * 60 / 8);
+  },
+
+  draw(dt, now){
+    const c = this.ctx, w = this.w, h = this.h;
+    c.globalCompositeOperation = 'destination-out';
+    c.fillStyle = 'rgba(0,0,0,' + Math.min(0.5, dt * 1.5) + ')';
+    c.fillRect(0, 0, w, h);
+    c.globalCompositeOperation = 'lighter';
+    c.lineCap = 'round';
+
+    /* 这里**不能**画冲击波细环。
+       这块画布是靠「每帧擦掉一点点」攒拖尾的，
+       同一个环每帧换个半径重画，会留下一圈圈同心圆，看着像水波纹不像烟花。
+       干净线条要另开一层画布才成立，成本不划算 —— 所以爆炸那一下的劲，
+       交给中心那团白光（见 explode）和全屏闪（flashScreen）来给。 */
+
+    for(let i = 0; i < this.sparks.length; i++){
+      const s = this.sparks[i];
+      const t = s.life / s.max;
+      if(t <= 0) continue;
+      /* 别把 alpha 拉满：lighter 叠加下满 alpha 会烧成一团白，
+         火星会变成硬邦邦的尖刺，不像烟花。 */
+      let a = t * t * 0.9;
+      /* 会闪的火星：一半的火星在熄灭前一直明灭，这才是「绚」的来源 */
+      if(s.tw) a *= 0.35 + 0.65 * Math.abs(Math.sin(now * 0.001 * s.tw + s.ph));
+      if(a <= 0.012) continue;
+
+      /* 颜色随寿命走：刚炸开是烫白，然后回到本色，最后暗下去。
+         色阶是整簇共用的 8 个字符串，不用每帧现拼，省 GC。 */
+      c.strokeStyle = s.pal ? s.pal[Math.min(7, ((1 - t) * 7) | 0)] : s.css;
+      const lw = s.size * (0.25 + t * 0.6);
+
+      /* 伪辉光：同一条线再描一遍，粗一圈、淡很多。
+         不这么做的话火星是一根根硬线；描完就有光晕。
+         别描太狠 —— 会整片泛白，烟花反而糊掉。 */
+      if(s.glow){
+        c.globalAlpha = a * 0.12;
+        c.lineWidth = lw * 2.3;
+        c.beginPath(); c.moveTo(s.px, s.py); c.lineTo(s.x, s.y); c.stroke();
+      }
+      c.globalAlpha = a;
+      c.lineWidth = lw;
+      c.beginPath();
+      c.moveTo(s.px, s.py);
+      c.lineTo(s.x, s.y);
+      c.stroke();
+    }
+
+    /* 空气里的浮尘：静止的时候天上也有东西在动 */
+    for(let i = 0; i < this.motes.length; i++){
+      const m = this.motes[i];
+      c.globalAlpha = m.a * (0.55 + 0.45 * Math.sin(now * 0.0011 + m.ph));
+      c.fillStyle = m.css;
+      c.beginPath();
+      c.arc(m.x, m.y, m.r, 0, TAU);
+      c.fill();
+    }
+
+    c.globalAlpha = 1;
+    c.globalCompositeOperation = 'source-over';
+  },
+
+  frame(now){
+    const dt = Math.min(0.05, (now - this.last) / 1000 || 0.016);
+    this.last = now;
+    this.step(dt);
+    this.draw(dt, now);
+    Fuse.update(dt);
+    Candles.draw(now);
+    /* 人物身上的暖光跟着爆炸的亮度走。
+       每帧都写 style 会一直触发样式重算，所以量化成 1/12 档，
+       变了才写 —— 一次明灭只写十几次。 */
+    const figs = $('#figures');
+    const g = Math.min(1, this.glow * 1.5);
+    /* 轮廓光和外面那圈光晕都是**常驻**的，不是只在爆炸那一瞬才亮。
+       平时就是一团纯黑、什么也看不出来，那正是他嫌丑的地方。 */
+    const rv = Math.round((0.34 + g * 0.66) * 12) / 12;
+    if(figs && rv !== this.lastRim){
+      this.lastRim = rv;
+      figs.style.setProperty('--rim', String(rv));
+      /* 光晕的模糊别太大 —— 太糊了轮廓就散，人会变成一坨 */
+      figs.style.filter = 'drop-shadow(0 0 ' + Math.round(7 + g * 14) + 'px rgba(255,196,120,' +
+                           (0.18 + g * 0.62).toFixed(2) + '))';
+    }
+    requestAnimationFrame(t => this.frame(t));
+  },
+
+  flashScreen(){
+    const f = $('#flash');
+    if(!f) return;
+    f.classList.remove('on');
+    void f.offsetWidth;
+    f.classList.add('on');
+  },
+  clear(){
+    this.rockets.length = 0;
+    this.sparks.length = 0;
+    if(this.ctx) this.ctx.clearRect(0, 0, this.w, this.h);
+  },
+  get count(){ return this.sparks.length + this.rockets.length; }
+};
+
+/* ==========================================================================
+   演出：倒数 → 零点 → 齐放 → 收尾
+   ========================================================================== */
+const Show = {
+  fired: false, sec: -1, autoTimer: null, finaleTimers: [],
+
+  init(){
+    this.paint();
+    this.tick();
+    setInterval(() => this.tick(), 250);
+    document.addEventListener('visibilitychange', () => { if(!document.hidden) this.tick(); });
+    this.scheduleAuto();
+  },
+
+  paint(){
+    $('#kicker').textContent = CONFIG.kicker;
+    $('#cdLabel').innerHTML = rich(override(CONFIG.cdLabel));
+    $('#hint').textContent = CONFIG.hint;
+    $('#big').textContent = override(CONFIG.bigText);
+    $('#finline').textContent = override(CONFIG.finaleLine);
+    $('#replayBtn').textContent = CONFIG.replayBtn;
+    $('#downBtn').textContent = CONFIG.downBtn;
+    $('#scrollHint').textContent = CONFIG.scrollHint;
+    $('#footNote').textContent = override(CONFIG.footNote);
+
+    const L = CONFIG.letter || [];
+    $('#letter').innerHTML = '<div class="rule"></div>' + L.map((p, i) => {
+      const cls = i === 0 ? ' class="hello"' : (i === L.length - 1 ? ' class="sign"' : '');
+      return '<p' + cls + '>' + esc(override(p)) + '</p>';
+    }).join('');
+  },
+
+  /* 越接近零点，天上自己放的烟花越密 —— 不用他们动手 */
+  scheduleAuto(){
+    const gap = () => {
+      const left = TARGET ? TARGET.getTime() - Date.now() : 1e12;
+      let base;
+      if(left <= 0)              base = rnd(3000, 7000);
+      else if(left < 60e3)       base = rnd(600, 1300);
+      else if(left < 10 * 60e3)  base = rnd(1200, 2400);
+      else if(left < 60 * 60e3)  base = rnd(2200, 4000);
+      else if(left < 6 * 3600e3) base = rnd(3800, 7000);
+      else                       base = rnd(7000, 13000);
+      /* 偶尔停久一点。一直同一个节奏会像节拍器，有疏有密才像远处真有人在放。 */
+      if(Math.random() < 0.3) base *= rnd(1.8, 3.2);
+      return base;
+    };
+    const go = () => {
+      if(Music.on) Music.init();
+      this.autoOne();
+      this.autoTimer = setTimeout(go, gap());
+    };
+    this.autoTimer = setTimeout(go, 2500);
+  },
+
+  /* 一波放 2~4 颗、彼此错开一点升空，落点聚在同一片天。
+     原来是一次一颗、隔十来秒一颗 —— 那看着是「零星走火」，
+     不像有人在放烟花。成组才有「那边有人在过节」的感觉。 */
+  autoOne(){
+    if(this.finaleRunning) return;
+    const n = 2 + Math.floor(Math.random() * 3);      /* 2 / 3 / 4 */
+    const base = rnd(FW.w * 0.18, FW.w * 0.82);
+    const spread = FW.w * 0.20;
+    for(let i = 0; i < n; i++){
+      setTimeout(() => {
+        if(this.finaleRunning) return;
+        const tx = Math.max(FW.w * 0.06, Math.min(FW.w * 0.94, base + rnd(-spread, spread)));
+        FW.launch(tx, rnd(FW.h * 0.10, FW.h * 0.42), {});
+      }, i * rnd(90, 340));
+    }
+  },
+
+  tick(){
+    if(!TARGET){ $('#cdLabel').textContent = '⚠ CONFIG.targetDate 格式不对，应该是 2027-01-01T00:00:00 这样'; return; }
+    const now = Date.now();
+    const left = TARGET.getTime() - now;
+    if(left <= 0){ if(!this.fired) this.finale(); return; }
+
+    const total = Math.floor(left / 1000);
+    const d = Math.floor(total / 86400);
+    const hh = Math.floor(total % 86400 / 3600);
+    const mm = Math.floor(total % 3600 / 60);
+    const ss = total % 60;
+
+    $('#daysBox').style.display = d > 0 ? 'flex' : 'none';
+    if(d > 0) $('#dd').textContent = d;
+    $('#hh').textContent = pad2(hh);
+    $('#mm').textContent = pad2(mm);
+    $('#ss').textContent = pad2(ss);
+
+    const cd = $('#cd');
+    cd.classList.toggle('hide-hm', total <= 10);
+    if(total <= 10 && total !== this.sec){
+      cd.classList.remove('pulse'); void cd.offsetWidth; cd.classList.add('pulse');
+      Music.tick(total <= 1);
+    }
+    this.sec = total;
+  },
+
+  finale(){
+    this.fired = true;
+    this.finaleRunning = true;
+    clearTimeout(this.autoTimer);
+    $('#cd').classList.add('gone');
+    $('#cdLabel').classList.add('gone');
+    $('#hint').classList.add('gone');
+    document.querySelector('.hud').classList.add('showtime');
+    Music.flourish();
+    FW.flashScreen();
+    Music.boom(0.7);
+    Globe_lean();
+    Meet.roll();          /* 离见到你还有几天 —— 滚到 0 */
+
+    const T = (ms, fn) => this.finaleTimers.push(setTimeout(fn, ms));
+
+    /* 一轮密集齐射 */
+    let shot = 0;
+    const volley = () => {
+      for(let i = 0; i < 4; i++){
+        setTimeout(() => FW.launch(rnd(FW.w * 0.10, FW.w * 0.90), rnd(FW.h * 0.08, FW.h * 0.42), { big: true }), i * 85);
+      }
+      if(++shot < 12) setTimeout(volley, 480);
+    };
+    volley();
+
+    /* 天上炸出年份和四个字 */
+    /* 天上炸出来的字要放在屏幕大字的上方，不然两个「新年快乐」会叠在一起。
+       竖屏：屏幕大字在 33vh，天上的字压到 0.17h / 0.21h。
+       横屏：屏幕大字贴底了，天上的字可以放到 0.38h / 0.42h（天空正中）。 */
+    const land = FW.w > FW.h;
+    const ty1 = FW.h * (land ? 0.38 : 0.17);
+    const ty2 = FW.h * (land ? 0.42 : 0.21);
+    T(900,  () => FW.launch(FW.w * 0.5, ty1, { text: CONFIG.markYear, big: true, silent: false }));
+    T(5200, () => { if(CONFIG.markWord) FW.launch(FW.w * 0.5, ty2, { text: CONFIG.markWord, big: true }); });
+
+    /* 大字和结尾那句话 */
+    T(2400, () => $('#big').classList.add('on'));
+    T(4200, () => $('#finline').classList.add('on'));
+    T(5200, () => {
+      $('#acts').classList.add('on');
+      $('#scrollHint').classList.add('on');
+      this.finaleRunning = false;
+    });
+  },
+
+  replay(){
+    this.finaleTimers.forEach(clearTimeout);
+    this.finaleTimers = [];
+    FW.clear();
+    document.querySelector('.hud').classList.remove('showtime');
+    $('#cd').classList.remove('gone', 'hide-hm');
+    $('#cdLabel').classList.remove('gone');
+    $('#big').classList.remove('on');
+    $('#finline').classList.remove('on');
+    $('#acts').classList.remove('on');
+    $('#scrollHint').classList.remove('on');
+    $('#herFig').classList.remove('lean');
+    this.finaleRunning = false;
+    this.finale();
+  }
+};
+
+function Globe_lean(){ $('#herFig').classList.add('lean'); }
+
+/* ==========================================================================
+   点一下天，就能先放一颗
+   ========================================================================== */
+function bindTap(){
+  const stage = $('#stage');
+  const down = new Set();
+  let pending = null;
+  const cancelPending = () => { if(pending){ clearTimeout(pending); pending = null; } };
+
+  const release = e => {
+    down.delete(e.pointerId);
+    if(down.size < 2) Fuse.abort();      /* 松掉任何一根，引线就退回 */
+  };
+
+  stage.addEventListener('pointerdown', e => {
+    /* HUD 上的按钮不算（HUD 整层是 pointer-events:none，只有按钮可点） */
+    if(e.target.closest && e.target.closest('button')) return;
+    ac();
+    if(Music.on) Music.init();
+    Wake.ensure();                       /* 举着看，别让屏幕锁上 */
+    down.add(e.pointerId);
+
+    /* 第二根手指落下 = 两个人一起按，开始点引线 */
+    if(down.size >= 2){
+      cancelPending();                   /* 把刚冒出去的那颗小的取消掉 */
+      Fuse.start();
+      return;
+    }
+    if(e.clientY > FW.h * (1 - ROOF)) return;     /* 点在天台上不算 */
+
+    /* 单指：晚 90ms 再放。这样两根手指几乎同时落下时，
+       不会被误当成「点了一下」，而是认成「两个人一起按」。
+       90ms 人感觉不出来。 */
+    pending = setTimeout(() => {
+      pending = null;
+      const y = Math.min(e.clientY, FW.h * 0.72);   /* 别贴着天台炸，火星没地方飞 */
+      FW.launch(e.clientX, y, {});
+      if(CONFIG.tapWords && CONFIG.tapWords.length && Math.random() < 0.34){
+        popWord(pick(CONFIG.tapWords));
+      }
+    }, 90);
+  });
+
+  stage.addEventListener('pointerup', release);
+  stage.addEventListener('pointercancel', release);
+  stage.addEventListener('pointerleave', release);
+  /* 兜底：万一抬手事件丢了（切后台、来电），两秒后自己清干净 */
+  setInterval(() => {
+    if(down.size && (document.hidden || !document.hasFocus())){ down.clear(); Fuse.abort(); }
+  }, 2000);
+}
+
+let popTimer = null;
+function popWord(text){
+  const el = $('#hint');
+  clearTimeout(popTimer);
+  el.classList.remove('gone');
+  el.textContent = override(text);
+  popTimer = setTimeout(() => { el.textContent = CONFIG.hint; el.classList.add('gone'); }, 2600);
+}
+
+/* ==========================================================================
+   启动
+   ========================================================================== */
+(function boot(){
+  Sky.init();
+  Candles.init();
+  Fuse.init();
+  Meet.init();
+  FW.init();
+  Show.init();
+  bindTap();
+
+  $('#soundBtn').addEventListener('click', () => Music.toggle());
+  $('#replayBtn').addEventListener('click', () => Show.replay());
+  $('#downBtn').addEventListener('click', () => {
+    const s = document.querySelector('section.letter-sec');
+    if(s && s.scrollIntoView) s.scrollIntoView({ behavior: REDUCED ? 'auto' : 'smooth', block: 'start' });
+  });
+  window.addEventListener('pointerdown', () => { ac(); if(Music.on) Music.init(); }, { once: true });
+})();
+</script>
+</body>
+</html>
